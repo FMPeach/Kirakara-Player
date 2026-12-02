@@ -97,34 +97,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
         if (time < 0.1) console.warn('[Canvas] drawLyricsOnCanvas: lyrics 为空！');
         return;
     }
-    const EXIT_BUF = 2.0;
-
-    let l1 = null, l2 = null, l1Para = -1, l2Para = -1, l1Walk = false, l2Walk = false;
-    for (const line of lyrics) {
-        const inW = time >= (line.entryTime ?? line.startTime - entryBuf) && time <= line.endTime + EXIT_BUF;
-        if (!inW) continue;
-        const isL1 = line.lineInParagraph % 2 === 0;
-        if (isL1) {
-            if (line.paragraph !== l1Para) { l1 = line; l1Para = line.paragraph; l1Walk = time < (line.walkDoneTime ?? line.endTime); }
-            else if (!l1Walk) { l1 = line; l1Para = line.paragraph; l1Walk = time < (line.walkDoneTime ?? line.endTime); }
-        } else {
-            if (line.paragraph !== l2Para) { l2 = line; l2Para = line.paragraph; l2Walk = time < (line.walkDoneTime ?? line.endTime); }
-            else if (!l2Walk) { l2 = line; l2Para = line.paragraph; l2Walk = time < (line.walkDoneTime ?? line.endTime); }
-        }
-    }
-
-    const getFadeOpacity = (line) => {
-        if (!line || !config.fadeEnabled) return 1;
-        const dur = (config.fadeDurationMs || 666) / 1000;
-        const entryT = line.entryTime ?? (line.startTime - 2);
-        const exitT = line.endTime + EXIT_BUF;
-        const shouldFadeIn = config.fadeParagraphOnly ? (line.isFirstInParagraph ?? false) : true;
-        const shouldFadeOut = config.fadeParagraphOnly ? (line.isLastInParagraph ?? false) : true;
-        let opacity = 1;
-        if (shouldFadeIn && time < entryT + dur) opacity = Math.max(0, (time - entryT) / dur);
-        if (shouldFadeOut && time > exitT - dur) opacity = Math.min(opacity, Math.max(0, (exitT - time) / dur));
-        return Math.max(0, Math.min(1, opacity));
-    };
+    const activeLines = KiraMultiline.visibleLines(lyrics, time, entryBuf);
 
     const drawShadowStrokeText = (dcx, text, x, y, colorOrGrad, width, extraPx) => {
         if (width <= 0 || !colorOrGrad) return;
@@ -213,7 +186,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
     };
 
     // 核心绘制
-    const drawLineCore = (dcx, line, x, y, alignRight) => {
+    const drawLineCore = (dcx, line, x, y, align) => {
         if (!line || !line.chars) return;
 
         const fs = config.fontSize !== undefined ? config.fontSize : 64;
@@ -353,7 +326,8 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
             }
         }
         totalLineWidth += rubyExtraGaps.reduce((s, g) => s + g, 0);
-        let cursorX = alignRight ? (1280 - config.line2Right - totalLineWidth) : x;
+        let cursorX = align === 'R' ? x - totalLineWidth : align === 'C' ? x - totalLineWidth / 2 : x;
+        const lineStartX = cursorX;
 
         groupIdx = 0;
         for (const item of layoutItems) {
@@ -659,19 +633,19 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
         };
 
         //先画 B 再画 A
-        drawIndicator(dcx, line, x, y - mainBaseline);
+        drawIndicator(dcx, line, lineStartX, y - mainBaseline);
         renderPassLayer('B', dcx);
         renderPassLayer('A', dcx);
     };
 
     let _offCanvas = null, _offCtx = null;
 
-    const drawLine = (line, x, y, alignRight) => {
+    const drawLine = (line, x, y, align) => {
         if (!line || !line.chars) return;
-        const fadeOp = getFadeOpacity(line);
+        const fadeOp = KiraMultiline.opacity(line, time, config);
         if (fadeOp <= 0) return;
         if (fadeOp >= 1) {
-            drawLineCore(ctx, line, x, y, alignRight);
+            drawLineCore(ctx, line, x, y, align);
         } else {
             const mainCanvas = ctx.canvas;
             if (!_offCanvas || _offCanvas.width !== mainCanvas.width || _offCanvas.height !== mainCanvas.height) {
@@ -687,7 +661,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
             _offCtx.restore();
             
             _offCtx.setTransform(t);
-            drawLineCore(_offCtx, line, x, y, alignRight);
+            drawLineCore(_offCtx, line, x, y, align);
 
             ctx.save();
             ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -706,6 +680,8 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
     // L1（顶行）
     const topBaseOffset = realBaselineOffset;
 
-    if (l1) drawLine(l1, config.line1X, config.line1Y + topBaseOffset, false);
-    if (l2) drawLine(l2, 0, getLine2Y(config) + topBaseOffset, true);
+    for (const line of activeLines) {
+        const { x, y, align } = KiraMultiline.position(line, config);
+        drawLine(line, x, y + topBaseOffset, align);
+    }
 }

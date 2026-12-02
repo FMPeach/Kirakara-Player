@@ -238,21 +238,7 @@ function LyricLine({ line, config, currentTime }) {
     if (!chars || chars.length === 0) return null;
 
     // 淡入淡出透明度
-    let fadeOpacity = 1;
-    if (config.fadeEnabled && line) {
-        const dur = (config.fadeDurationMs || 666) / 1000;
-        const entryT = line.entryTime ?? (line.startTime - 2);
-        const exitT = line.endTime + 2;
-        const shouldFadeIn = config.fadeParagraphOnly ? (line.isFirstInParagraph ?? false) : true;
-        const shouldFadeOut = config.fadeParagraphOnly ? (line.isLastInParagraph ?? false) : true;
-        let opacityFromFade = 1;
-        if (shouldFadeIn && currentTime < entryT + dur) opacityFromFade = Math.max(0, (currentTime - entryT) / dur);
-        if (shouldFadeOut && currentTime > exitT - dur) {
-            const fadeOut = Math.max(0, (exitT - currentTime) / dur);
-            opacityFromFade = Math.min(opacityFromFade, fadeOut);
-        }
-        fadeOpacity = Math.max(0, Math.min(1, opacityFromFade));
-    }
+    const fadeOpacity = KiraMultiline.opacity(line, currentTime, config);
 
     // 分组（按 rubySpan，注音1/2 共用跨字）
     const groups = [];
@@ -668,4 +654,23 @@ function LyricLine({ line, config, currentTime }) {
     });
 
     return h('div', { className: 'flex items-baseline', style: { opacity: fadeOpacity, position: 'relative' } }, ...children);
+}
+
+// 两种歌词共用行组件；分页只替换选行与定位，逐字、注音和角色绘制保持共用。
+function LyricRows({ lines, config, currentTime }) {
+    return h(React.Fragment, null, ...lines.map(line => {
+        const { x, y, align } = KiraMultiline.position(line, config);
+        const style = { position: 'absolute', display: 'flex', alignItems: 'flex-end', top: y };
+        if (align === 'R') style.right = 1280 - x;
+        else {
+            style.left = x;
+            if (align === 'C') style.transform = 'translateX(-50%)';
+        }
+        return h('div', {
+            key: line.pageIndex === undefined ? `slot-${line.lineInParagraph % 2}` : `${line.pageIndex}-${line.pageLineIndex}`,
+            'data-lyric-row': line.displayRow ?? line.lineInParagraph % 2,
+            'data-lyric-page': line.pageIndex,
+            style,
+        }, h(LyricLine, { line, config, currentTime }));
+    }));
 }

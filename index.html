@@ -83,6 +83,7 @@
     <script src="js/shared/fonts.js"></script>
     <script src="js/shared/measure.js"></script>
     <script src="js/shared/progress.js"></script>
+    <script src="js/shared/multiline.js"></script>
 
     <!-- ===== 逻辑模块 ===== -->
     <script src="js/parser.js"></script>
@@ -827,11 +828,13 @@
             const [showAllRoles, setShowAllRoles] = useState(false);
             const cancelRef = useRef(false);
 
-            const exportCtxRef = useRef({ parsedData: [], config: CONFIG_DEFAULTS, entryBuf: ENTRY_BUF });
-            useEffect(() => { exportCtxRef.current = { parsedData, config, entryBuf }; }, [parsedData, config, entryBuf]);
-
             const entryBuf = useMemo(() => getEntryBuf(config), [config.indicatorEnabled, config.indicatorDuration, config.fadeDurationMs]);
             const parsedData = useMemo(() => parseLyrics(lrcRaw, entryBuf, config), [lrcRaw, entryBuf, config.indicatorEnabled]);
+            const layoutRowCount = parsedData.paging?.enabled ? parsedData.paging.maxRows
+                : parsedData.length === 0 ? KiraMultiline.configuredRows(config) : 2;
+            const pagedLayout = !!parsedData.paging?.enabled || layoutRowCount > 2;
+            const exportCtxRef = useRef({ parsedData: [], config: CONFIG_DEFAULTS, entryBuf: ENTRY_BUF });
+            useEffect(() => { exportCtxRef.current = { parsedData, config, entryBuf }; }, [parsedData, config, entryBuf]);
             const titleTimeline = useMemo(() => getSongTitleTimeline(config.songTitle), [config.songTitle]);
             const prependDuration = titleTimeline.prepend;
             const timelineMin = -prependDuration;
@@ -861,22 +864,8 @@
                 });
             }, [activeRoles]);
 
-            const activeLines = useMemo(() => {
-                let l1 = null, l2 = null, l1P = -1, l2P = -1, l1W = false, l2W = false;
-                for (let i = 0; i < parsedData.length; i++) {
-                    const line = parsedData[i];
-                    const inW = time >= (line.entryTime ?? line.startTime - entryBuf) && time <= line.endTime + EXIT_BUF;
-                    if (!inW) continue;
-                    if (line.lineInParagraph % 2 === 0) {
-                        if (line.paragraph !== l1P) { l1 = line; l1P = line.paragraph; l1W = time < (line.walkDoneTime ?? line.endTime); }
-                        else if (!l1W) { l1 = line; l1W = time < (line.walkDoneTime ?? line.endTime); }
-                    } else {
-                        if (line.paragraph !== l2P) { l2 = line; l2P = line.paragraph; l2W = time < (line.walkDoneTime ?? line.endTime); }
-                        else if (!l2W) { l2 = line; l2W = time < (line.walkDoneTime ?? line.endTime); }
-                    }
-                }
-                return { l1, l2 };
-            }, [parsedData, time]);
+            const activeLines = useMemo(() => KiraMultiline.visibleLines(parsedData, time, entryBuf),
+                [parsedData, time, entryBuf]);
 
             const doExport = useCallback(async () => {
                 if (exporting) return;
@@ -894,7 +883,8 @@
 
             // ---- 工程文件 (.krl) 导入/导出 ----
             const buildKrlConfig = useCallback(async (filterRoles) => {
-                const exp = JSON.parse(JSON.stringify(stripUnsupportedConfigFields(normalizeConfig(config))));
+                const exportRows = filterRoles === null ? layoutRowCount : parsedData.paging?.enabled ? parsedData.paging.maxRows : 2;
+                const exp = KiraMultiline.exportLayout(JSON.parse(JSON.stringify(stripUnsupportedConfigFields(normalizeConfig(config)))), exportRows);
                 if (exp.characterProfiles) {
                     // 导出工程时只保留当前歌词中出现的角色（null=模板导出 保留全部）
                     if (filterRoles !== null) {
@@ -943,7 +933,7 @@
                     }
                 }
                 return JSON.stringify(exp, null, 4);
-            }, [config, titleBackgroundUrl]);
+            }, [config, titleBackgroundUrl, layoutRowCount, parsedData]);
 
             const downloadKrl = useCallback((content, fileName) => {
                 const blob = new Blob([content], { type: 'text/plain' });
@@ -1027,7 +1017,7 @@
                                     if (imported[k] === '' && CONFIG_DEFAULTS[k] !== '' && CONFIG_DEFAULTS[k] != null) delete imported[k];
                                 }
                                 setConfig(prev => {
-                                    const merged = { ...prev };
+                                    const merged = KiraMultiline.withoutUpperRows(prev);
                                     for (const k in imported) {
                                         if (k === 'characterProfiles' && imported[k] && typeof imported[k] === 'object') {
                                             merged.characterProfiles = { ...prev.characterProfiles, ...imported[k] };
@@ -1595,8 +1585,21 @@
                                 <section className="space-y-2 pt-3 border-t border-zinc-800">
                                     <label className="text-[10px] font-bold text-zinc-500 uppercase flex items-center gap-2 tracking-widest"><Icons.Caption className="w-3 h-3"/> 字幕布局</label>
                                     <div className="grid grid-cols-2 gap-2">
-                                        {[['行1 X','line1X',0],['行1 Y','line1Y',0],['行2 X','line2Right',0],['行2 Y','line2Y',0]].map(([l,k,fb])=>(
-                                            <div key={k}><span className="text-[9px] text-zinc-500">{l}</span><input type="number" value={config[k]} onChange={e=>{const r=e.target.value;setConfig({...config,[k]:r===''?'':parseInt(r)||fb})}} onBlur={()=>{if(config[k]===''||config[k]<0)setConfig({...config,[k]:0})}} className="w-full bg-zinc-800 rounded p-1.5 text-center text-[10px] border border-zinc-700"/></div>
+                                        {pagedLayout ? Array.from({length:layoutRowCount},(_,i)=>{
+                                            const row = 4-layoutRowCount+i;
+                                            const defaults = KiraMultiline.rowStyle(config,row);
+                                            const fields = KiraMultiline.rowFields(row);
+                                            const update = (field,value) => setConfig(prev=>({...prev,[fields[field]]:value}));
+                                            return ['margin','y'].map(field=>{
+                                                const label = `行${i+1} ${field==='margin'?'边距':'Y'}`;
+                                                const value = config[fields[field]] ?? defaults[field];
+                                                return <div key={`${row}-${field}`}><span className="text-[9px] text-zinc-500">{label}</span><input aria-label={label} type="number" value={value}
+                                                    onChange={e=>update(field,e.target.value===''?'':Number(e.target.value)||0)}
+                                                    onBlur={()=>{if(value===''||value<0)update(field,0)}}
+                                                    className="w-full bg-zinc-800 rounded p-1.5 text-center text-[10px] border border-zinc-700"/></div>;
+                                            });
+                                        }) : [['行1 X','line1X',0],['行1 Y','line1Y',0],['行2 X','line2Right',0],['行2 Y','line2Y',0]].map(([l,k,fb])=>(
+                                            <div key={k}><span className="text-[9px] text-zinc-500">{l}</span><input aria-label={l} type="number" value={config[k]} onChange={e=>{const r=e.target.value;setConfig({...config,[k]:r===''?'':parseInt(r)||fb})}} onBlur={()=>{if(config[k]===''||config[k]<0)setConfig({...config,[k]:0})}} className="w-full bg-zinc-800 rounded p-1.5 text-center text-[10px] border border-zinc-700"/></div>
                                         ))}
                                     </div>
                                 </section>
@@ -1630,8 +1633,7 @@
                                 {!videoUrl && !bgImageEnabled && <div style={{position:'absolute',inset:0,backgroundColor:config.bgColor}}/>}
                                 {videoUrl && <video key={videoUrl} ref={videoRef} src={videoUrl} style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'contain'}} muted playsInline/>}
                                 <SongTitleLayer config={config} currentTime={time} backgroundImageUrl={titleBackgroundUrl}/>
-                                {(prependDuration<=0||time>=0)&&activeLines.l1 && <div className="absolute flex items-end" style={{left:config.line1X,top:config.line1Y}}><LyricLine line={activeLines.l1} config={config} currentTime={time}/></div>}
-                                {(prependDuration<=0||time>=0)&&activeLines.l2 && <div className="absolute flex items-end" style={{right:config.line2Right,top:getLine2Y(config)}}><LyricLine line={activeLines.l2} config={config} currentTime={time}/></div>}
+                                {(prependDuration<=0||time>=0)&&<LyricRows lines={activeLines} config={config} currentTime={time}/>}
                             </div>
                             </div>
                             <div className="player-controls mt-4 w-full max-w-3xl bg-zinc-900/80 backdrop-blur p-5 rounded-3xl border border-zinc-800 flex items-center gap-6 shadow-xl">

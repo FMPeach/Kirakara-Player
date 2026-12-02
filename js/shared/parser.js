@@ -12,7 +12,9 @@ function parseLyrics(lrcRaw, entryBuf, config) {
         return [];
     }
 
-    var lines = lrcRaw.split('\n').map(function(l) { return l.trim(); }).filter(function(l) { return l; });
+    var pagePlan = KiraMultiline.readPages(lrcRaw);
+    var lines = pagePlan.lines;
+    var parsedSources = [];
     // 放宽时间戳：接受 [mm:ss.xx]、[mm:ss:xx] 以及 [mm:ss]（无厘秒）
     var timeRegex = /\[\d+:\d+(?:[:\.]\d+)?\]/g;
     var rubyTimeRegex = /\[(\d+):(\d+)[:\.](\d+)\]/g; // 匹配 ruby 内部时间标签
@@ -116,7 +118,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
     // ---- 第二遍：解析 LRC 逐字行 ----
     var lyrics = [];
     var skippedNoTag = 0, skippedNoBracket = 0, skippedError = 0;
-    lines.forEach(function(line) {
+    lines.forEach(function(line, sourceIndex) {
         try {
             // 跳过 @ruby 标签行
             if (/^@ruby/i.test(line)) return;
@@ -201,6 +203,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
                     chars: chars,
                     tailAuto: !lastSegHadNextTag // 尾段无显式时间戳
                 });
+                parsedSources.push(sourceIndex);
             }
         } catch (e) {
             skippedError++;
@@ -293,7 +296,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
         lyrics[i6].isFirstInParagraph = lyrics[i6].lineInParagraph <= 1;
     }
 
-    return lyrics;
+    return KiraMultiline.applyPages(lyrics, pagePlan, parsedSources, entryBuf, config);
 }
 
 window.parseLyrics = parseLyrics;

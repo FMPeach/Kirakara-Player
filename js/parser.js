@@ -48,7 +48,9 @@ function parseKanaTimeAxis(rawKana, currentTime) {
 function parseLyrics(lrcRaw, entryBuf, config) {
     if (!lrcRaw.trim()) { return []; }
     window._hasDualRuby = false;
-    const lines = lrcRaw.split('\n').map(l => l.trim()).filter(l => l);
+    const pagePlan = KiraMultiline.readPages(lrcRaw);
+    const lines = pagePlan.lines;
+    const parsedSources = [];
     const rubyTimeRegex = /\[(\d+):(\d+)[:\.](\d+)\]/g;
 
     // ---- 第一遍：解析 @Ruby 标签 ----
@@ -125,7 +127,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
     const lyrics = [];
     let inheritedRole = null;
     
-    lines.forEach(line => {
+    lines.forEach((line, sourceIndex) => {
         try {
             if (/^@ruby/i.test(line)) return;
             // 判断是否包含时间戳，否则直接跳过（非歌词行）
@@ -325,6 +327,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
                     chars: allChars,
                     tailAuto: !lineEndsWithTag,
                 });
+                parsedSources.push(sourceIndex);
             }
         } catch (e) {
             console.warn('[Parse] 解析行出错:', line.substring(0, 60), e.message);
@@ -401,5 +404,5 @@ function parseLyrics(lrcRaw, entryBuf, config) {
     }
 
     // 标记段首/尾行完毕，返回结果
-    return lyrics;
+    return KiraMultiline.applyPages(lyrics, pagePlan, parsedSources, entryBuf, config);
 }
