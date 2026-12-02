@@ -236,59 +236,17 @@
         return slots.filter(Boolean);
     }
 
-    function rowFields(row) {
-        return LINE_LAYOUT_FIELDS[row];
-    }
-
-    function rowStyle(config, row) {
+    function rowY(config, row) {
         const bottom = getLine2Y(config);
-        const fields = rowFields(row);
-        const numeric = (value, fallback) => value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value))
-            ? Number(value) : fallback;
-        return {
-            margin: numeric(config[fields.margin], row === 3 ? config.line2Right : config.line1X),
-            y: numeric(config[fields.y], bottom - (3 - row) * (bottom - config.line1Y)),
-        };
-    }
-
-    function configuredRows(config) {
-        for (let row = 0; row < 2; row++) {
-            if (Object.values(rowFields(row)).some(key => config[key] !== undefined && config[key] !== null && config[key] !== '' && Number.isFinite(Number(config[key])))) return 4 - row;
-        }
-        return 2;
-    }
-
-    function withoutUpperRows(config) {
-        const result = { ...config };
-        for (const key of UPPER_LINE_CONFIG_FIELDS) delete result[key];
-        delete result.multilineRows;
-        return result;
-    }
-
-    function exportLayout(config, count) {
-        const base = withoutUpperRows(config);
-        const upper = {};
-        for (let row = Math.max(0, 4 - count); row < 2; row++) {
-            const fields = rowFields(row);
-            const values = rowStyle(config, row);
-            upper[fields.margin] = values.margin;
-            upper[fields.y] = values.y;
-        }
-        const result = {};
-        for (const [key, value] of Object.entries(base)) {
-            if (key === 'line1X') Object.assign(result, upper);
-            result[key] = value;
-        }
-        if (!Object.hasOwn(base, 'line1X')) Object.assign(result, upper);
-        return result;
+        return bottom - (3 - row) * (bottom - config.line1Y);
     }
 
     function position(line, config) {
         const paged = line.displayRow !== undefined;
         const align = paged ? line.alignment : line.lineInParagraph % 2 ? 'R' : 'L';
         if (paged) {
-            const { margin, y } = rowStyle(config, line.displayRow);
-            return { x: align === 'L' ? margin : align === 'R' ? 1280 - margin : 640, y, align };
+            const x = align === 'L' ? config.line1X : align === 'R' ? 1280 - config.line2Right : 640;
+            return { x, y: rowY(config, line.displayRow), align };
         }
         const bottom = getLine2Y(config);
         const y = align === 'R' ? bottom : config.line1Y;
@@ -314,6 +272,5 @@
         return Math.max(0, Math.min(1, alpha));
     }
 
-    root.KiraMultiline = { readPages, applyPages, visibleLines, rowFields, rowStyle, configuredRows,
-        withoutUpperRows, exportLayout, position, opacity };
+    root.KiraMultiline = { readPages, applyPages, visibleLines, rowY, position, opacity };
 })(typeof window !== 'undefined' ? window : globalThis);

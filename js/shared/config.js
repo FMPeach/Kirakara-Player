@@ -69,15 +69,6 @@ const CONFIG_DEFAULTS = {
 
 const STORAGE_KEY = 'karaoke-proto-config';
 
-// 固定槽位从上到下为 M1、0、1、2；原来的行 1 / 行 2 始终位于底部。
-const LINE_LAYOUT_FIELDS = [
-    { margin: 'lineM1X', y: 'lineM1Y' },
-    { margin: 'line0X', y: 'line0Y' },
-    { margin: 'line1X', y: 'line1Y' },
-    { margin: 'line2Right', y: 'line2Y' },
-];
-const UPPER_LINE_CONFIG_FIELDS = LINE_LAYOUT_FIELDS.slice(0, 2).flatMap(fields => Object.values(fields));
-
 function legacyLine2BottomToY(config) {
     const fs = Number(config?.fontSize ?? CONFIG_DEFAULTS.fontSize) || CONFIG_DEFAULTS.fontSize;
     const bottom = Number(config?.line2Bottom ?? 80) || 0;
@@ -94,25 +85,8 @@ function getLine2Y(config) {
 function normalizeConfig(rawConfig) {
     const raw = rawConfig || {};
     const config = { ...CONFIG_DEFAULTS, ...raw };
-    // 承接实验分支已经调整过的坐标，保存时统一使用固定槽位字段。
-    if (Array.isArray(raw.multilineRows)) {
-        raw.multilineRows.slice(0, 4).forEach((row, index) => {
-            for (const field of ['margin', 'y']) {
-                const key = LINE_LAYOUT_FIELDS[index][field];
-                const value = row?.[field];
-                if (index < 2 && raw[key] !== undefined) continue;
-                if (value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value))) {
-                    config[key] = Number(value);
-                }
-            }
-        });
-    }
-    delete config.multilineRows;
-    for (const key of UPPER_LINE_CONFIG_FIELDS) {
-        const value = config[key];
-        if (value === undefined || value === null || value === '' || !Number.isFinite(Number(value))) delete config[key];
-        else config[key] = Number(value);
-    }
+    // 多行沿用两行基准；旧实验里的独立行坐标在导入时归一化清除。
+    for (const key of ['lineM1X', 'lineM1Y', 'line0X', 'line0Y', 'multilineRows']) delete config[key];
     config.songTitle = normalizeSongTitleConfig(raw.songTitle);
     if (raw.line2Y === undefined && raw.line2Bottom !== undefined) {
         config.line2Y = legacyLine2BottomToY(config);
@@ -122,7 +96,7 @@ function normalizeConfig(rawConfig) {
 }
 
 // 过滤当前版本不支持的配置
-const SUPPORTED_CONFIG_FIELDS = [...Object.keys(CONFIG_DEFAULTS), ...UPPER_LINE_CONFIG_FIELDS];
+const SUPPORTED_CONFIG_FIELDS = Object.keys(CONFIG_DEFAULTS);
 
 function stripUnsupportedConfigFields(config) {
     if (!config || typeof config !== 'object') return config;
