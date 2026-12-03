@@ -32,15 +32,11 @@
         const pages = [];
         const pageAtSource = [];
         let current = -1;
-        let error = '';
         for (let i = 0; i < lines.length; i++) {
             const marker = pagePrefix(lines[i]);
             if (marker) {
                 current = pages.length;
                 const alignment = marker.alignment;
-                if (!/^[LRC]{1,4}$/.test(alignment)) {
-                    error = '分页标记需要包含 1～4 个 L、R 或 C';
-                }
                 pages.push({ alignment, sourceLine: i + 1 });
                 // Keep this logical source index, including an empty marker-only
                 // line. The first lyric on the same line belongs to this page.
@@ -48,7 +44,7 @@
             }
             pageAtSource[i] = current;
         }
-        return { lines, pages, pageAtSource, requested: pages.length > 0, error };
+        return { lines, pages, pageAtSource, requested: pages.length > 0 };
     }
 
     function metadata(lyrics, value) {
@@ -77,38 +73,38 @@
     function applyPages(lyrics, plan, parsedSources, entryBuf, config) {
         if (!plan.requested) return lyrics;
         const sourcePages = plan.pages.map((page, index) => ({ ...page, sourcePage: index, lines: [] }));
-        let error = plan.error;
+        const leading = { alignment: '', sourcePage: -1, lines: [] };
         for (let i = 0; i < lyrics.length; i++) {
-            const page = sourcePages[plan.pageAtSource[parsedSources[i]]];
-            if (!page) { error = '首条分页标记之前存在歌词'; break; }
+            const page = sourcePages[plan.pageAtSource[parsedSources[i]]] || leading;
             page.lines.push(lyrics[i]);
+            page.nextLine = lyrics[i + 1];
         }
-        for (const page of sourcePages) {
-            if (page.lines.length < page.alignment.length || !page.lines.length) {
-                error = `第 ${page.sourcePage + 1} 页的歌词行数少于分页标记`;
-                break;
-            }
-        }
-        if (error) {
-            metadata(lyrics, { enabled: false, error, warnings: [] });
-            console.warn('[分页歌词] ' + error + '；本曲按双行显示。');
-            return lyrics;
-        }
+        if (leading.lines.length) sourcePages.unshift(leading);
 
         const pages = [];
         for (const source of sourcePages) {
-            pages.push({ ...source, lines: source.lines.slice(0, source.alignment.length), index: pages.length });
-            // 标记只管指定的行数，其余部分恢复底部 L/R 两行轮换，直到下一标记。
-            for (let i = source.alignment.length; i < source.lines.length;) {
+            const count = source.alignment.length;
+            const covered = /^[LRC]{1,4}$/.test(source.alignment) && source.lines.length >= count ? count : 0;
+            if (covered) pages.push({ sourcePage: source.sourcePage, alignment: source.alignment,
+                lines: source.lines.slice(0, covered), index: pages.length });
+            // Bad/short declarations only affect their own section. Normalize
+            // them and surplus lyrics into the existing bottom-pair sequence.
+            for (let i = covered; i < source.lines.length;) {
                 // 时间间奏重置双槽轮换；只有显式分页边界前的落单行改为底部居中。
                 let end = i + 1;
                 if (end < source.lines.length && source.lines[end].paragraph === source.lines[i].paragraph) end++;
                 const lines = source.lines.slice(i, end);
-                const centered = lines.length === 1 && end === source.lines.length && source.sourcePage < sourcePages.length - 1;
+                const centered = lines.length === 1 && end === source.lines.length
+                    && source.sourcePage < plan.pages.length - 1 && source.nextLine
+                    && lines[0].paragraph === source.nextLine.paragraph;
                 pages.push({ sourcePage: source.sourcePage, alignment: lines.length === 1 ? centered ? 'C' : 'L' : 'LR',
                     lines, index: pages.length, overflow: true, singleTop: lines.length === 1 && !centered });
                 i = end;
             }
+        }
+        if (!pages.length) {
+            metadata(lyrics, { enabled: false });
+            return lyrics;
         }
         for (const page of pages) {
             page.lines.forEach((line, index) => {
@@ -119,7 +115,6 @@
             });
         }
 
-        const warnings = [];
         const groups = [];
         // 先确定退场组；入场组与退场组可以不同，字符自身的时间戳保持原值。
         for (let i = 0; i < pages.length; i++) {
@@ -176,9 +171,6 @@
                 let entry = Math.max(0, desired, release);
                 // 其他行位已空出来时，随本页上一组提前显示。
                 if (previousEntry !== null && release < previousEntry) entry = previousEntry;
-                if (entry > firstStart + 0.000001) {
-                    warnings.push(`第 ${page.index + 1} 页第 ${first.pageLineIndex + 1} 行的显示晚于开唱 ${(entry - firstStart).toFixed(3)} 秒：前组尚未唱完`);
-                }
                 entries.push({ members, entry });
                 previousEntry = entry;
                 for (const group of blockers) {
@@ -228,8 +220,7 @@
             frames.push({ time, lines: rows.filter(Boolean) });
         }
         const maxRows = Math.max(...pages.map(page => page.singleTop ? 2 : page.lines.length));
-        metadata(lyrics, { enabled: true, maxRows, pages, groups, frames, warnings });
-        for (const warning of warnings) console.warn('[分页歌词] ' + warning);
+        metadata(lyrics, { enabled: true, maxRows, pages, groups, frames });
         return lyrics;
     }
 
