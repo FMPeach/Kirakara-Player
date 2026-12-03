@@ -1760,12 +1760,12 @@
         ReactDOM.createRoot(document.getElementById('root')).render(<App />);
     </script>
 
-    <!-- ==================== 公告 ==================== -->
-    <script>
-    (function () {
-        var ANNOUNCE_KEY = 'kira-announce-role-at-v1.03';
-        try { if (localStorage.getItem(ANNOUNCE_KEY)) return; } catch (_) { return; }
-        var content =
+    <!-- ==================== 公告内容 ==================== -->
+     <script>
+    var KIRA_ANNOUNCEMENTS = [
+        {
+            key: 'kira-announce-first-use-v1',
+            content:
             '<h2>📢 初次使用指引</h2>' +
             '<div style="font-size:13px;line-height:1.7;color:#d4d4d8">' +
                 '<p style="margin:0 0 10px">欢迎使用 Kirakara Player 的喵！</p>' +
@@ -1778,16 +1778,49 @@
             '</div>' +
             '<div class="btn-row" style="margin-top:16px">' +
                 '<button class="btn btn-primary" style="flex:1">知道了</button>' +
-            '</div>';
+            '</div>'
+        },
+        {
+            key: 'kira-announce-multiline-v1',
+            content:
+                '<h2>📢 自由多行歌词来啦！</h2>' +
+                '<div style="font-size:13px;line-height:1.7;color:#d4d4d8">' +
+                    '<p style="margin:0 0 10px">现在一页可以显示 1～4 行歌词啦，可以按需要混用不同的行数和对齐方式，快歌也能多留几行提前看的喵！</p>' +
+                    '<p style="margin:0 0 8px">在歌词中单独一行写上分页标记，后面就按这一页的安排显示。比如：</p>' +
+                    '<pre style="margin:0 0 10px;padding:12px;background:#18181b;border:1px solid #3f3f46;border-radius:8px;overflow-x:auto;line-height:1.8"><code>【&gt;LRC】\n[00:10.00]第一行，左对齐[00:12.00]\n[00:12.00]第二行，右对齐[00:14.00]\n[00:14.00]第三行，居中[00:16.00]</code></pre>' +
+                    '<p style="margin:0 0 8px"><code>L</code> 是左对齐，<code>R</code> 是右对齐，<code>C</code> 是居中，一个字母对应一行。<code>【&gt;LR】</code> 就是两行，<code>【&gt;LRLR】</code> 就是四行。</p>' +
+                    '<p style="margin:0 0 8px">布局继续使用原来的行 1、行 2 参数，增加的行会按行距自动往上排。原来的双行歌词也照常使用。</p>' +
+                    '<p style="margin:0">可以下载<a href="examples/multiline.krl" download>多行歌词示例</a>导入试试看，有问题还是欢迎<a href="https://github.com/FMPeach/Kirakara-Player/issues" target="_blank" rel="noopener noreferrer">提 issue</a>的喵！</p>' +
+                '</div>' +
+                '<div class="btn-row" style="margin-top:16px">' +
+                    '<button class="btn btn-primary" style="flex:1">知道了</button>' +
+                '</div>'
+        }
+    ];
+    </script>
+
+    <!-- 公告显示：每次打开或刷新页面，只显示第一条未读公告。 -->
+    <script>
+    (function () {
+        var announcement;
+        try {
+            for (var i = 0; i < KIRA_ANNOUNCEMENTS.length; i++) {
+                if (!localStorage.getItem(KIRA_ANNOUNCEMENTS[i].key)) {
+                    announcement = KIRA_ANNOUNCEMENTS[i];
+                    break;
+                }
+            }
+        } catch (_) { return; }
+        if (!announcement) return;
         var backdrop = document.createElement('div');
         backdrop.className = 'export-modal-backdrop';
         backdrop.style.zIndex = '100002';
         var modal = document.createElement('div');
         modal.className = 'export-modal';
-        modal.innerHTML = content;
+        modal.innerHTML = announcement.content;
         backdrop.appendChild(modal);
         function close() {
-            try { localStorage.setItem(ANNOUNCE_KEY, '1'); } catch (_) {}
+            try { localStorage.setItem(announcement.key, '1'); } catch (_) {}
             if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
         }
         backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
