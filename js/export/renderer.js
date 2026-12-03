@@ -29,7 +29,13 @@ KiraExport.Renderer = function (opts) {
         offCanvas = document.createElement('canvas');
         offCanvas.width = w;
         offCanvas.height = h;
-        octx = offCanvas.getContext('2d', { willReadFrequently: true });
+        // 视频统一在不透明 sRGB 画布中合成，保持淡入前后的取帧路径一致。
+        // 透明序列保留 alpha 和原有的读回优化。
+        octx = offCanvas.getContext('2d', {
+            alpha: transparent,
+            colorSpace: 'srgb',
+            willReadFrequently: transparent,
+        });
 
         if (bgImageEnabled && bgImageUrl) {
             bgImgObj = new Image();
