@@ -7,6 +7,26 @@
     const PROTECT_MIN_MARGIN = 2.5;
     const EMPTY = Object.freeze([]);
 
+    // Read raw syntax before lyric unescaping. Only timestamps and valid role
+    // tags may precede a page marker; any visible character ends the prefix.
+    function pagePrefix(line) {
+        let cursor = 0;
+        while (cursor < line.length) {
+            const rest = line.slice(cursor);
+            const marker = /^【>([^】]*)】/.exec(rest);
+            if (marker) return { start: cursor, end: cursor + marker[0].length, alignment: marker[1] };
+            const time = /^\[\d+:\d+(?:[:.]\d+)?\]/.exec(rest);
+            if (time) { cursor += time[0].length; continue; }
+            const role = /^【@([^】]+)】/.exec(rest);
+            if (role && role[1].split('+').some(name => name.trim())) {
+                cursor += role[0].length;
+                continue;
+            }
+            break;
+        }
+        return null;
+    }
+
     function readPages(raw) {
         const lines = raw.split('\n').map(line => line.trim()).filter(Boolean);
         const pages = [];
@@ -14,14 +34,17 @@
         let current = -1;
         let error = '';
         for (let i = 0; i < lines.length; i++) {
-            const marker = /^【>([^】]*)】$/.exec(lines[i]);
+            const marker = pagePrefix(lines[i]);
             if (marker) {
                 current = pages.length;
-                const alignment = marker[1];
+                const alignment = marker.alignment;
                 if (!/^[LRC]{1,4}$/.test(alignment)) {
                     error = '分页标记需要包含 1～4 个 L、R 或 C';
                 }
                 pages.push({ alignment, sourceLine: i + 1 });
+                // Keep this logical source index, including an empty marker-only
+                // line. The first lyric on the same line belongs to this page.
+                lines[i] = (lines[i].slice(0, marker.start) + lines[i].slice(marker.end)).trim();
             }
             pageAtSource[i] = current;
         }
@@ -57,7 +80,7 @@
         let error = plan.error;
         for (let i = 0; i < lyrics.length; i++) {
             const page = sourcePages[plan.pageAtSource[parsedSources[i]]];
-            if (!page) { error = '分页歌词中的每页都需要独立的【>…】标记'; break; }
+            if (!page) { error = '首条分页标记之前存在歌词'; break; }
             page.lines.push(lyrics[i]);
         }
         for (const page of sourcePages) {
