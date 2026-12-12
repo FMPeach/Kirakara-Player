@@ -70,8 +70,24 @@
             lines.filter(line => line.displayRow >= split)].filter(group => group.length);
     }
 
+    // 双槽只为淡化记录实际交接时间。走字保护最晚到旧句的显示窗口结束。
+    function prepareLegacyFades(lyrics) {
+        for (let i = 0; i < lyrics.length; i++) {
+            const line = lyrics[i];
+            line.slotAvailableTime = 0;
+            line.slotReplacedTime = Infinity;
+            if (line.lineInParagraph >= 2) {
+                const previous = lyrics[i - 2];
+                const release = Math.min(previous.walkDoneTime, previous.endTime + EXIT_BUF);
+                line.slotAvailableTime = Math.max(previous.slotAvailableTime, release);
+                previous.slotReplacedTime = Math.max(line.entryTime, line.slotAvailableTime);
+            }
+        }
+        return lyrics;
+    }
+
     function applyPages(lyrics, plan, parsedSources, entryBuf, config) {
-        if (!plan.requested) return lyrics;
+        if (!plan.requested) return prepareLegacyFades(lyrics);
         const sourcePages = plan.pages.map((page, index) => ({ ...page, sourcePage: index, lines: [] }));
         const leading = { alignment: '', sourcePage: -1, lines: [] };
         for (let i = 0; i < lyrics.length; i++) {
@@ -273,13 +289,16 @@
         if (!line || !config.fadeEnabled) return 1;
         const paged = line.displayRow !== undefined;
         const dur = (config.fadeDurationMs || 666) / 1000;
-        const entry = line.entryTime ?? line.startTime - 2;
-        const exit = paged ? line.displayEndTime : line.endTime + 2;
+        const entry = paged ? line.entryTime
+            : Math.max(line.entryTime ?? line.startTime - 2, line.slotAvailableTime ?? 0);
+        const end = paged ? line.groupEndTime : line.endTime;
+        const exit = paged ? line.displayEndTime
+            : Math.min(line.endTime + EXIT_BUF, line.slotReplacedTime ?? Infinity);
         const fadeIn = !config.fadeParagraphOnly || (paged ? line.fadeInParagraph : line.isFirstInParagraph);
         const fadeOut = !config.fadeParagraphOnly || (paged ? line.fadeOutParagraph : line.isLastInParagraph);
         let alpha = 1;
         if (fadeIn && time < entry + dur) alpha = Math.max(0, (time - entry) / dur);
-        const outDuration = paged ? Math.min(dur, exit - line.groupEndTime) : dur;
+        const outDuration = Math.min(dur, exit - end);
         if (fadeOut && outDuration > 0 && time > exit - outDuration) {
             alpha = Math.min(alpha, Math.max(0, (exit - time) / outDuration));
         }
