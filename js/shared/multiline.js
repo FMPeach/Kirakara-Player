@@ -60,9 +60,11 @@
         return page.overflow && (page.lines.length === 2 || page.singleTop) ? 3 : splitForCount(page.lines.length);
     }
 
+    // 同一段内的相邻页共用分组边界；间奏两侧各自按本页行数分组。
     function transitionSplit(from, to) {
-        if (from && to && to.lines.length === 4 && (from.lines.length === 2 || from.lines.length === 3)) return 3;
-        return pageSplit(to || from);
+        if (!from || !to || from.lines[from.lines.length - 1].paragraph !== to.lines[0].paragraph) return null;
+        if (from.lines.length < 4 && to.lines.length === 4) return 3;
+        return pageSplit(to);
     }
 
     function partition(lines, split) {
@@ -136,7 +138,7 @@
         for (let i = 0; i < pages.length; i++) {
             const page = pages[i];
             const next = pages[i + 1];
-            const split = transitionSplit(page, next);
+            const split = transitionSplit(page, next) ?? pageSplit(page);
             for (const members of partition(page.lines, split)) {
                 const end = Math.max(...members.map(line => line.endTime));
                 const exit = end + EXIT_BUF;
@@ -151,10 +153,12 @@
             }
         }
 
-        const available = [null, null, null, null];
+        const available = new Array(4);
         let previousPage = null;
         for (const page of pages) {
-            const split = transitionSplit(previousPage, page);
+            const transition = transitionSplit(previousPage, page);
+            if (transition === null) available.fill(null);
+            const split = transition ?? pageSplit(page);
             const incoming = partition(page.lines, split);
             const entries = [];
             let previousEntry = null;
