@@ -112,10 +112,20 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
             const scale = Math.abs(t.a) || 1;
             lineW = width + extraPx / scale;
         }
-        dcx.lineWidth = lineW * 2.2;
+        dcx.lineWidth = lineW * 2 * LYRIC_STROKE_RADIUS;
         dcx.strokeStyle = colorOrGrad;
         dcx.strokeText(text, x, y);
         dcx.restore();
+    };
+
+    const clipWipe = (dcx, x, y, fs, percent, text, bold, strokeWidth, spacing = 0) => {
+        // 走完后直接绘制完整字形，连同抗锯齿和补偿描边一起覆盖。
+        if (percent >= 100) return;
+        const bounds = measureWipeBounds(text, fs, config.fontFamily, bold, strokeWidth, spacing);
+        const left = Math.min(-fs, bounds.left);
+        dcx.beginPath();
+        dcx.rect(x + left, y - fs * 2.5, wipeOffset(bounds, percent) - left, fs * 4);
+        dcx.clip();
     };
 
     const drawIndicator = (dcx, line, x, y) => {
@@ -416,19 +426,16 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                             rgColorA  = buildRoleGradient(tCtx, rTextTop, rTextTop + rBoxHeight, rRoleColors, 'colorAfter', seamFadePx);
                         }
 
-                        const processRuby = (ch, cw, chInfo, rxCursor) => {
+                        const processRuby = (ch, percent, rxCursor) => {
                             if (layerPass === 'B') {
                                 drawShadowStrokeText(tCtx, ch, rxCursor, ry, rgStrokeB, rlw);
                                 tCtx.fillStyle = rgColorB; tCtx.fillText(ch, rxCursor, ry);
-                            } else {
-                                if (chInfo.pct > chInfo.startFrac) {
-                                    tCtx.save(); tCtx.beginPath();
-                                    tCtx.rect(rxCursor - rfs, ry - rfs * 2.5, (rfs - chInfo.pad) + (chInfo.pct / 100) * chInfo.total, rfs * 4);
-                                    tCtx.clip();
-                                    drawShadowStrokeText(tCtx, ch, rxCursor, ry, rgStrokeA, rlw, 0.5);
-                                    tCtx.fillStyle = rgColorA; tCtx.fillText(ch, rxCursor, ry);
-                                    tCtx.restore();
-                                }
+                            } else if (percent > 0) {
+                                tCtx.save();
+                                clipWipe(tCtx, rxCursor, ry, rfs, percent, ch, config.rubyBold, rlw);
+                                drawShadowStrokeText(tCtx, ch, rxCursor, ry, rgStrokeA, rlw, 0.5);
+                                tCtx.fillStyle = rgColorA; tCtx.fillText(ch, rxCursor, ry);
+                                tCtx.restore();
                             }
                         };
 
@@ -455,8 +462,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                                     const cw = flatChars[flatIdx++].width;
                                     const chStart = rcStart + rcSpan * si / subChars.length;
                                     const chEnd = rcStart + rcSpan * (si + 1) / subChars.length;
-                                    const chInfo = calcProgress(ch, time, chStart, chEnd, true, config);
-                                    processRuby(ch, cw, chInfo, rxCursor);
+                                    processRuby(ch, wipePercent(time, chStart, chEnd), rxCursor);
                                     rxCursor += cw + rls;
                                 }
                             }
@@ -473,8 +479,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                                 const cw = rCharWidths[ri];
                                 const chStart = gStart + rSpan * ri / rCharsArr.length;
                                 const chEnd = gStart + rSpan * (ri + 1) / rCharsArr.length;
-                                const chInfo = calcProgress(ch, time, chStart, chEnd, true, config);
-                                processRuby(ch, cw, chInfo, rxCursor);
+                                processRuby(ch, wipePercent(time, chStart, chEnd), rxCursor);
                                 rxCursor += cw + rls;
                             }
                         }
@@ -488,16 +493,6 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                     
                     for (let ci = 0; ci < item.chars.length; ci++) {
                         const c = item.chars[ci];
-                        let pInfo;
-                        if (item.rubyChars && item.rubyChars.length > 1) {
-                            const rawPct = calcGroupedProgress(item.chars, item.rubyChars, ci, time);
-                            pInfo = calcProgress(c.text, time, c.startTime, c.endTime, false, config, rawPct);
-                        } else if (item.ruby2Chars && item.ruby2Chars.length > 1) {
-                            const rawPct = calcGroupedProgress(item.chars, item.ruby2Chars, ci, time);
-                            pInfo = calcProgress(c.text, time, c.startTime, c.endTime, false, config, rawPct);
-                        } else {
-                            pInfo = calcProgress(c.text, time, c.startTime, c.endTime, false, config);
-                        }
 
                         const textTop = y - fs * 0.88;
                         const boxHeight = fs * 1.0;
@@ -508,16 +503,18 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                             drawShadowStrokeText(tCtx, c.text, c.x, y, gStrokeB, sw);
                             tCtx.fillStyle = gColorB; tCtx.fillText(c.text, c.x, y);
                         } else {
-                            if (pInfo.pct > pInfo.startFrac) {
-                                const gStrokeA = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'strokeAfter', seamFadePx);
-                                const gColorA  = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'colorAfter', seamFadePx);
-                                tCtx.save(); tCtx.beginPath();
-                                tCtx.rect(c.x - fs, y - fs * 2.5, (fs - pInfo.pad) + (pInfo.pct / 100) * pInfo.total, fs * 4);
-                                tCtx.clip();
-                                drawShadowStrokeText(tCtx, c.text, c.x, y, gStrokeA, sw, 0.5);
-                                tCtx.fillStyle = gColorA; tCtx.fillText(c.text, c.x, y);
-                                tCtx.restore();
-                            }
+                            const timing = item.rubyChars?.length > 1 ? item.rubyChars : item.ruby2Chars;
+                            const percent = timing?.length > 1
+                                ? calcGroupedProgress(item.chars, timing, ci, time)
+                                : wipePercent(time, c.startTime, c.endTime);
+                            if (percent <= 0) continue;
+                            const gStrokeA = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'strokeAfter', seamFadePx);
+                            const gColorA  = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'colorAfter', seamFadePx);
+                            tCtx.save();
+                            clipWipe(tCtx, c.x, y, fs, percent, c.text, config.fontBold, sw);
+                            drawShadowStrokeText(tCtx, c.text, c.x, y, gStrokeA, sw, 0.5);
+                            tCtx.fillStyle = gColorA; tCtx.fillText(c.text, c.x, y);
+                            tCtx.restore();
                         }
                     }
 
@@ -549,7 +546,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                             r2gColorA  = buildRoleGradient(tCtx, r2TextTop, r2TextTop + r2BoxHeight, rRoleColors, 'colorAfter', seamFadePx);
                         }
 
-                        const processRuby2Block = (chars, charWidths, r2xCursor, chInfo) => {
+                        const processRuby2Block = (text, chars, charWidths, r2xCursor, percent) => {
                             if (layerPass === 'B') {
                                 let cxStrokeB = r2xCursor;
                                 for (let i = 0; i < chars.length; i++) {
@@ -561,25 +558,20 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                                     tCtx.fillStyle = r2gColorB; tCtx.fillText(chars[i], cxFillB, r2y);
                                     cxFillB += charWidths[i] + r2ls;
                                 }
-                            } else {
-                                if (chInfo.pct > chInfo.startFrac) {
-                                    tCtx.save(); tCtx.beginPath();
-                                    // 与 HEAD~3 / 主字 / 注音1 一致的等宽矩形 clip，
-                                    // 基于 calcProgress 的 ink-aware pct（可负值/超100），不钳制走字边界
-                                    tCtx.rect(r2xCursor - r2fs, r2y - r2fs * 2.5, (r2fs - chInfo.pad) + (chInfo.pct / 100) * chInfo.total, r2fs * 4);
-                                    tCtx.clip();
-                                    let cxStrokeA = r2xCursor;
-                                    for (let i = 0; i < chars.length; i++) {
-                                        drawShadowStrokeText(tCtx, chars[i], cxStrokeA, r2y, r2gStrokeA, r2lw, 0.5);
-                                        cxStrokeA += charWidths[i] + r2ls;
-                                    }
-                                    let cxFillA = r2xCursor;
-                                    for (let i = 0; i < chars.length; i++) {
-                                        tCtx.fillStyle = r2gColorA; tCtx.fillText(chars[i], cxFillA, r2y);
-                                        cxFillA += charWidths[i] + r2ls;
-                                    }
-                                    tCtx.restore();
+                            } else if (percent > 0) {
+                                tCtx.save();
+                                clipWipe(tCtx, r2xCursor, r2y, r2fs, percent, text, config.ruby2Bold, r2lw, r2ls);
+                                let cxStrokeA = r2xCursor;
+                                for (let i = 0; i < chars.length; i++) {
+                                    drawShadowStrokeText(tCtx, chars[i], cxStrokeA, r2y, r2gStrokeA, r2lw, 0.5);
+                                    cxStrokeA += charWidths[i] + r2ls;
                                 }
+                                let cxFillA = r2xCursor;
+                                for (let i = 0; i < chars.length; i++) {
+                                    tCtx.fillStyle = r2gColorA; tCtx.fillText(chars[i], cxFillA, r2y);
+                                    cxFillA += charWidths[i] + r2ls;
+                                }
+                                tCtx.restore();
                             }
                         };
 
@@ -609,10 +601,8 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                                 const syl = r2Syllables[ri];
                                 const rcStart = gStart + (syl.offsetSec || (gEnd - gStart) * ri / item.ruby2Chars.length);
                                 const rcEnd = (ri + 1 < item.ruby2Chars.length) ? gStart + (r2Syllables[ri + 1].offsetSec || (gEnd - gStart) * (ri + 1) / item.ruby2Chars.length) : gEnd;
-                                // calcProgress 的 ink-aware 进度（支持负值/超100），对齐 DOM 与主字/注音1
-                                const chInfo = calcProgress(item.ruby2Chars[ri].char, time, rcStart, rcEnd, true, config, undefined,
-                                    { fs: r2fs, pad: r2lw, bold: config.ruby2Bold, letterSpacing: r2ls });
-                                processRuby2Block(syl.chars, syl.charWidths, r2xCursor, chInfo);
+                                processRuby2Block(item.ruby2Chars[ri].char, syl.chars, syl.charWidths, r2xCursor,
+                                    wipePercent(time, rcStart, rcEnd));
                                 r2xCursor += syl.blockW;
                             }
                         } else {
@@ -622,10 +612,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                             const r2CharWidths = r2CharsArr.map(ch => measureTotalWidth(ch, r2fs, ff, 0, r2fwStr2));
                             const r2TotalW = r2CharWidths.reduce((s, w) => s + w, 0) + (r2CharsArr.length > 0 ? r2CharsArr.length - 1 : 0) * r2ls;
                             let r2xCursor = groupCenterX - r2TotalW / 2;
-                            // 整段 calcProgress（ink-aware pct，支持负值/超100）
-                            const chInfo = calcProgress(item.ruby2, time, gStart, gEnd, true, config, undefined,
-                                { fs: r2fs, pad: r2lw, bold: config.ruby2Bold, letterSpacing: r2ls });
-                            processRuby2Block(r2CharsArr, r2CharWidths, r2xCursor, chInfo);
+                            processRuby2Block(item.ruby2, r2CharsArr, r2CharWidths, r2xCursor, wipePercent(time, gStart, gEnd));
                         }
                     }
                 }

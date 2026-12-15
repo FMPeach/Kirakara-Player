@@ -24,7 +24,7 @@ function measureGlyphInk(text, fontStr) {
         if (ctx.fontKerning !== undefined) ctx.fontKerning = 'none';
         const m = ctx.measureText(text);
         const left = m.actualBoundingBoxLeft || 0;
-        const right = m.actualBoundingBoxRight || m.width;
+        const right = m.actualBoundingBoxRight ?? m.width;
         return (glyphCache[key] = { left, right, emWidth: m.width });
     } catch (e) {
         return { left: 0, right: 0, emWidth: 0 };
@@ -55,6 +55,34 @@ function measureTotalWidth(text, fontSize, fontFamily, letterSpacing, fontWeight
     } catch (e) {
         return fontSize;
     }
+}
+
+// Canvas 歌词描边的半径。走字后用于盖住边缘的额外半像素不参与计时。
+const LYRIC_STROKE_RADIUS = 1.1;
+
+// measureText 的墨水边界有整像素取整。只放大测量字号，排版和实际绘制仍用原字号。
+function measureWipeBounds(text, fs, family, bold, strokeWidth, letterSpacing = 0) {
+    const scale = 4;
+    const font = `${bold ? 'bold ' : ''}${fs * scale}px ${family}`;
+    const key = `wipe|${text}|${font}|${strokeWidth}|${letterSpacing}`;
+    if (glyphCache[key]) return glyphCache[key];
+
+    const radius = strokeWidth * LYRIC_STROKE_RADIUS;
+    let left = Infinity, right = -Infinity, x = 0;
+    // Canvas 按码位逐字绘制，注音块也要按同一套光标位置取并集。
+    for (const ch of text) {
+        const advance = measureTotalWidth(ch, fs, family, 0, bold ? 'bold' : 'normal');
+        const ink = measureGlyphInk(ch, font);
+        if (ink.left + ink.right > 0 && !/\s/.test(ch)) {
+            left = Math.min(left, x - ink.left / scale - radius);
+            right = Math.max(right, x + ink.right / scale + radius);
+        } else {
+            left = Math.min(left, x);
+            right = Math.max(right, x + advance);
+        }
+        x += advance + letterSpacing;
+    }
+    return (glyphCache[key] = { left, right });
 }
 
 // DOM text-shadow 32向描边生成
