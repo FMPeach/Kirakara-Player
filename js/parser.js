@@ -277,9 +277,12 @@ function parseLyrics(lrcRaw, entryBuf, config) {
             
             // ---- 把时轴块展开为平铺字符（计算绝对走字区间） ----
             const allChars = [];
+            const wipeSpans = [];
             segments.forEach((seg) => {
                 const end = seg.end !== null ? seg.end : seg.start + 0.5;
                 const count = seg.chars.length;
+                // 保留相邻时间戳之间的字符范围；视觉时间在字体和字距确定后再算。
+                if (count > 1) wipeSpans.push([allChars.length, allChars.length + count]);
                 seg.chars.forEach((c, j) => {
                     allChars.push({
                         text: c.text,
@@ -325,6 +328,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
                     startTime: allChars[0].startTime,
                     endTime: allChars[allChars.length - 1].endTime,
                     chars: allChars,
+                    wipeSpans,
                     tailAuto: !lineEndsWithTag,
                 });
                 parsedSources.push(sourceIndex);

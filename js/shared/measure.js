@@ -71,9 +71,12 @@ function measureWipeBounds(text, fs, family, bold, strokeWidth, letterSpacing = 
     let left = Infinity, right = -Infinity, x = 0;
     // Canvas 按码位逐字绘制，注音块也要按同一套光标位置取并集。
     for (const ch of text) {
-        const advance = measureTotalWidth(ch, fs, family, 0, bold ? 'bold' : 'normal');
-        const ink = measureGlyphInk(ch, font);
-        if (ink.left + ink.right > 0 && !/\s/.test(ch)) {
+        const space = /\s/.test(ch);
+        const advance = space
+            ? measureGlyphInk(ch, `${bold ? 'bold ' : ''}${fs}px ${family}`).emWidth
+            : measureTotalWidth(ch, fs, family, 0, bold ? 'bold' : 'normal');
+        const ink = space ? null : measureGlyphInk(ch, font);
+        if (ink && ink.left + ink.right > 0) {
             left = Math.min(left, x - ink.left / scale - radius);
             right = Math.max(right, x + ink.right / scale + radius);
         } else {
@@ -82,7 +85,7 @@ function measureWipeBounds(text, fs, family, bold, strokeWidth, letterSpacing = 
         }
         x += advance + letterSpacing;
     }
-    return (glyphCache[key] = { left, right });
+    return (glyphCache[key] = { left, right, advance: x - letterSpacing });
 }
 
 // DOM text-shadow 32向描边生成

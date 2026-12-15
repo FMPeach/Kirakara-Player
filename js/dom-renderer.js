@@ -89,15 +89,14 @@ function SongTitleLayer({ config, currentTime, backgroundImageUrl }) {
 const CLIP_OVERPULL = /Firefox/i.test(navigator.userAgent) ? '-0.5px' : '0.5px';
 
 // ---- CharMask: 逐字 clip-path 遮罩（支持 N 角色垂直等分分层） ----
-function CharMask({ text, progress, fontSize, letterSpacing, fontFamily, fontWeight,
+function CharMask({ text, progress, bounds, fontSize, letterSpacing, fontFamily, fontWeight,
     colorBefore, colorAfter, strokeBefore, strokeAfter, strokeWidth,
     roleB_colorBefore, roleB_colorAfter, roleB_strokeBefore, roleB_strokeAfter,
     roleColors, postSpacing }) {
-    const pct = progress;
     const sw = strokeWidth ?? Math.max(1, Math.round(fontSize * 0.12));
     const safePad = sw <= 0 ? 0 : sw;
-    const rightClip = 100 - pct;
-    const leftClip = pct <= 0 ? '100%' : `-${safePad}px`;
+    const clipPath = progress <= 0 ? 'inset(0 100% 0 0)' : progress >= 100 ? 'none'
+        : `inset(-50% calc(100% - ${safePad + wipeOffset(bounds, progress)}px + ${CLIP_OVERPULL}) -50% -${fontSize}px)`;
     // 用 marginRight 精确控制字符间距，取代 flex gap，完美支持负间距
     const marginR = -safePad + (postSpacing !== undefined ? postSpacing : 0);
 
@@ -146,7 +145,7 @@ function CharMask({ text, progress, fontSize, letterSpacing, fontFamily, fontWei
 
             children.push(h('span', { style: { gridArea: '1/1', display: 'inline-grid', WebkitMaskImage: roleMask, maskImage: roleMask } },
                 h('span', { style: { ...textBase, gridArea: '1/1', color: rc.colorBefore, textShadow: sB } }, text),
-                h('span', { style: { ...textBase, gridArea: '1/1', color: rc.colorAfter, textShadow: sA, clipPath: `inset(-50% calc(${rightClip}% + ${CLIP_OVERPULL}) -50% ${leftClip})` } }, text)));
+                h('span', { style: { ...textBase, gridArea: '1/1', color: rc.colorAfter, textShadow: sA, clipPath } }, text)));
         }
         // 使用 inline-grid 替代 relative 定位，内部 gridArea 替代 absolute
         return h('span', { style: { display: 'inline-grid', verticalAlign: 'bottom', margin: `-${safePad}px`, marginRight: marginR } }, ...children);
@@ -155,7 +154,7 @@ function CharMask({ text, progress, fontSize, letterSpacing, fontFamily, fontWei
     const shadowB = genStroke(strokeBefore, sw), shadowA = genStroke(strokeAfter, sw);
     return h('span', { style: { display: 'inline-grid', verticalAlign: 'bottom', margin: `-${safePad}px`, marginRight: marginR } },
         h('span', { style: { ...textBase, gridArea: '1/1', color: colorBefore, textShadow: shadowB } }, text),
-        h('span', { style: { ...textBase, gridArea: '1/1', color: colorAfter, textShadow: shadowA, clipPath: `inset(-50% calc(${rightClip}% + ${CLIP_OVERPULL}) -50% ${leftClip})` } }, text)); 
+        h('span', { style: { ...textBase, gridArea: '1/1', color: colorAfter, textShadow: shadowA, clipPath } }, text));
 }
 
 // ---- RubyMask: 注音逐字 clip-path（支持 N 角色垂直等分分层） ----
@@ -240,22 +239,7 @@ function LyricLine({ line, config, currentTime }) {
     // 淡入淡出透明度
     const fadeOpacity = KiraMultiline.opacity(line, currentTime, config);
 
-    // 分组（按 rubySpan，注音1/2 共用跨字）
-    const groups = [];
-    for (let i = 0; i < chars.length;) {
-        const c = chars[i];
-        const span = c.rubySpan || 0;
-        if (span > 1 && (c.ruby || c.ruby2)) {
-            groups.push({ ruby: c.ruby || null, rubyChars: c.rubyChars || null, ruby2: c.ruby2 || null, ruby2Chars: c.ruby2Chars || null, chars: chars.slice(i, i + span), key: i });
-            i += span;
-        } else {
-            groups.push({ ruby: c.ruby || null, rubyChars: c.rubyChars || null, ruby2: c.ruby2 || null, ruby2Chars: c.ruby2Chars || null, chars: [c], key: i });
-            i += 1;
-        }
-    }
-
-    // 注音避让布局计算 (Isolate + Avoidance)
-    const { metrics: rubyMetrics, extraGaps: rubyExtraGaps } = computeRubyLayout(groups, config);
+    const { groups, metrics: rubyMetrics, extraGaps: rubyExtraGaps } = getLyricLayout(line, config);
     const ls = config.letterSpacing;
 
     // 注音假名进度（有时序数据时逐假名独立走字）
@@ -367,62 +351,6 @@ function LyricLine({ line, config, currentTime }) {
         return sF + (rawPct / 100) * (eF - sF);
     };
 
-    // 主字墨迹走字
-    const getProgress = (c) => {
-        const rawPct = currentTime < c.startTime ? 0 : currentTime >= c.endTime ? 100 : ((currentTime - c.startTime) / (c.endTime - c.startTime)) * 100;
-        const pad = config.strokeWidth ?? Math.round(config.fontSize * 0.12);
-        const fs = config.fontSize;
-        const fw = config.fontBold ? 'bold ' : '';
-        const fontStr = `${fw}${fs}px ${config.fontFamily}`;
-        const ink = measureGlyphInk(c.text, fontStr);
-        const domW = measureTotalWidth(c.text, fs, config.fontFamily, 0, fw.trim() || 'normal');
-        const emW = Math.max(ink.emWidth || fs, domW);
-        const total = emW + 2 * pad;
-        const gLeft = ink.left || 0, gRight = ink.right || emW;
-        const pixelL = -gLeft, pixelR = gRight;
-        const offsetL = pad + pixelL, offsetR = pad + pixelR;
-        const strokeL = offsetL - pad - 1, strokeR = offsetR + pad + 1;
-        const startFrac = (strokeL / total) * 100, endFrac = (strokeR / total) * 100;
-        return startFrac + (rawPct / 100) * (endFrac - startFrac);
-    };
-
-    // 多音节分组走字
-    const getGroupedCharProgress = (c, g) => {
-        const rChars = g.rubyChars || g.ruby2Chars;
-        const N = rChars.length, K = g.chars.length;
-        const groupStart = g.chars[0].startTime, groupEnd = g.chars[K - 1].endTime;
-        const groupSpan = groupEnd - groupStart;
-        let segIdx = 0;
-        for (let si = 0; si < N; si++) {
-            const segS = groupStart + (rChars[si].offsetSec || 0);
-            const segE = (si < N - 1) ? groupStart + (rChars[si + 1].offsetSec || (groupSpan * (si + 1) / N)) : groupEnd;
-            if (currentTime >= segS && currentTime < segE) { segIdx = si; break; }
-            if (si === N - 1 && currentTime >= segE) { segIdx = N - 1; break; }
-        }
-        const segStartAbs = groupStart + (rChars[segIdx].offsetSec || 0);
-        const segEndAbs = (segIdx < N - 1) ? groupStart + (rChars[segIdx + 1].offsetSec || (groupSpan * (segIdx + 1) / N)) : groupEnd;
-        let segProgress;
-        if (currentTime < groupStart) segProgress = 0;
-        else if (currentTime >= groupEnd) segProgress = 1;
-        else segProgress = Math.max(0, Math.min(1, (currentTime - segStartAbs) / (segEndAbs - segStartAbs)));
-        const G = ((segIdx + segProgress) / N) * K * 100;
-        const ki = g.chars.indexOf(c);
-        const rawPct = G - ki * 100;
-        const pad = config.strokeWidth ?? Math.round(config.fontSize * 0.12);
-        const fs = config.fontSize;
-        const fw = config.fontBold ? 'bold ' : '';
-        const fontStr = `${fw}${fs}px ${config.fontFamily}`;
-        const ink = measureGlyphInk(c.text, fontStr);
-        const domW = measureTotalWidth(c.text, fs, config.fontFamily, 0, fw.trim() || 'normal');
-        const emW = Math.max(ink.emWidth || fs, domW);
-        const total = emW + 2 * pad;
-        const gLeft = ink.left || 0, gRight = ink.right || emW;
-        const pixelL = -gLeft, pixelR = gRight;
-        const offsetL = pad + pixelL, offsetR = pad + pixelR;
-        const strokeL = offsetL - pad - 1, strokeR = offsetR + pad + 1;
-        const startFrac = (strokeL / total) * 100, endFrac = (strokeR / total) * 100;
-        return startFrac + (rawPct / 100) * (endFrac - startFrac);
-    };
 
     // 指示灯
     const showIndicator = config.indicatorEnabled && line && line.isFirstInParagraph && line.lineInParagraph === 0;
@@ -591,9 +519,8 @@ function LyricLine({ line, config, currentTime }) {
         }
 
         // 主字
-        const hasGroupTiming = (g.rubyChars && g.rubyChars.length > 1) || (g.ruby2Chars && g.ruby2Chars.length > 1);
         const charEls = g.chars.map((c, ci) => {
-            const progress = hasGroupTiming ? getGroupedCharProgress(c, g) : getProgress(c);
+            const progress = mainWipePercent(g, ci, currentTime);
             const roles = c.roles;
             const profiles = config.characterProfiles || {};
             const cRoleColors = (roles && roles.length > 0) ? roles.map(rn => {
@@ -605,7 +532,7 @@ function LyricLine({ line, config, currentTime }) {
             const sb = p1.strokeColorBefore, sa = p1.strokeColorAfter;
             const sw = config.strokeWidth;
             return h(CharMask, {
-                key: ci, text: c.text, progress,
+                key: ci, text: c.text, progress, bounds: c.bounds,
                 fontSize: config.fontSize, letterSpacing: 0,
                 fontFamily: config.fontFamily, fontWeight: config.fontBold ? 'bold' : 'normal',
                 colorBefore: cb, colorAfter: ca,

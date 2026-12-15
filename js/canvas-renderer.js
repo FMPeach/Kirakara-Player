@@ -118,10 +118,9 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
         dcx.restore();
     };
 
-    const clipWipe = (dcx, x, y, fs, percent, text, bold, strokeWidth, spacing = 0) => {
+    const clipWipe = (dcx, x, y, fs, percent, bounds) => {
         // 走完后直接绘制完整字形，连同抗锯齿和补偿描边一起覆盖。
         if (percent >= 100) return;
-        const bounds = measureWipeBounds(text, fs, config.fontFamily, bold, strokeWidth, spacing);
         const left = Math.min(-fs, bounds.left);
         dcx.beginPath();
         dcx.rect(x + left, y - fs * 2.5, wipeOffset(bounds, percent) - left, fs * 4);
@@ -204,7 +203,6 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
         const ff = config.fontFamily;
         const fw = config.fontBold ? 'bold ' : '';
         const font = `${fw}${fs}px ${ff}`;
-        dcx.font = font; // 布局测量（空格 fallback 走 dcx.measureText）需要主字 font，否则按旧 font 测出窄宽度
         const sw = config.strokeWidth !== undefined ? config.strokeWidth : Math.round(fs * 0.12);
 
         // 主字测量
@@ -212,12 +210,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
         const mainBaseline = measureBaselineOffset(fs, ff, fwBase);
         const mainBoxH = measureBoxHeight(fs, ff, fwBase, 1.2);
 
-        const groups = [];
-        for (let i = 0; i < line.chars.length;) {
-            const c = line.chars[i], span = c.rubySpan || 0;
-            if (span > 1 && (c.ruby || c.ruby2)) { groups.push({ ruby: c.ruby || null, rubyChars: c.rubyChars || null, ruby2: c.ruby2 || null, ruby2Chars: c.ruby2Chars || null, chars: line.chars.slice(i, i + span) }); i += span; }
-            else { groups.push({ ruby: c.ruby || null, rubyChars: c.rubyChars || null, ruby2: c.ruby2 || null, ruby2Chars: c.ruby2Chars || null, chars: [c] }); i += 1; }
-        }
+        const { groups, extraGaps: rubyExtraGaps } = getLyricLayout(line, config);
 
         const layoutItems = [];
         let lastRoleKey = null;
@@ -299,31 +292,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                 }
             }
 
-            let groupW = 0;
-            const layoutChars = [];
-            for (let ci = 0; ci < g.chars.length; ci++) {
-                const c = g.chars[ci];
-                let charW = measureTotalWidth(c.text, fs, ff, 0, fw.trim() || 'normal');
-                if (charW <= 0 || /^[\s\u3000]$/.test(c.text)) charW = dcx.measureText(c.text).width;
-                if (charW <= 0) charW = fs * 0.3;
-                layoutChars.push({ ...c, w: charW });
-                groupW += charW; 
-                if (ci < g.chars.length - 1) groupW += ls;
-            }
-            layoutItems.push({ type: 'group', chars: layoutChars, ruby: g.ruby, rubyChars: g.rubyChars, ruby2: g.ruby2, ruby2Chars: g.ruby2Chars, w: groupW });
-        }
-
-        // 注音避让布局 (Isolate + Avoidance)
-        const { metrics: rubyMetrics, extraGaps: rubyExtraGaps } = computeRubyLayout(groups, config);
-        let groupIdx = 0;
-        for (const item of layoutItems) {
-            if (item.type === 'group') {
-                const m = rubyMetrics[groupIdx] || {};
-                // 仅当 Isolate 实际撑宽该组时才覆盖 w，保留 Canvas 自身的空格 fallback 测量
-                if (m.isolatePad > 0) item.w = m.effectiveW;
-                item.isolatePad = m.isolatePad || 0;
-                groupIdx++;
-            }
+            layoutItems.push({ type: 'group', ...g, w: g.width });
         }
 
         // 计算总行宽：标签用 _gapAfter（匹配 DOM），组之间用 ls
@@ -339,18 +308,13 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
         let cursorX = align === 'R' ? x - totalLineWidth : align === 'C' ? x - totalLineWidth / 2 : x;
         const lineStartX = cursorX;
 
-        groupIdx = 0;
+        let groupIdx = 0;
         for (const item of layoutItems) {
             item.x = cursorX;
             if (item.type === 'label') {
                 item.drawX = item.isImage ? cursorX + (item.marginL || 0) : cursorX;
                 cursorX += item.w + ((item._gapAfter != null) ? item._gapAfter : ls);
             } else if (item.type === 'group') {
-                let cx = cursorX + (item.isolatePad || 0);
-                for (const c of item.chars) {
-                    c.x = cx;
-                    cx += c.w + ls; 
-                }
                 cursorX += item.w + ls + (rubyExtraGaps[groupIdx] || 0);
                 groupIdx++;
             }
@@ -388,10 +352,8 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                         tCtx.restore();
                     }
                 } else if (item.type === 'group') {
-                    const groupStartX = item.chars[0].x;
-                    const groupEndX = item.chars[item.chars.length - 1].x;
-                    const groupEndW = item.chars[item.chars.length - 1].w;
-                    const groupCenterX = (groupStartX + groupEndX + groupEndW) / 2;
+                    const groupStartX = item.x + item.isolatePad;
+                    const groupCenterX = groupStartX + item.baseWidth / 2;
 
                     const gStart = item.chars[0].startTime;
                     const gEnd = item.chars[item.chars.length - 1].endTime;
@@ -432,7 +394,8 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                                 tCtx.fillStyle = rgColorB; tCtx.fillText(ch, rxCursor, ry);
                             } else if (percent > 0) {
                                 tCtx.save();
-                                clipWipe(tCtx, rxCursor, ry, rfs, percent, ch, config.rubyBold, rlw);
+                                if (percent < 100) clipWipe(tCtx, rxCursor, ry, rfs, percent,
+                                    measureWipeBounds(ch, rfs, ff, config.rubyBold, rlw));
                                 drawShadowStrokeText(tCtx, ch, rxCursor, ry, rgStrokeA, rlw, 0.5);
                                 tCtx.fillStyle = rgColorA; tCtx.fillText(ch, rxCursor, ry);
                                 tCtx.restore();
@@ -493,6 +456,7 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                     
                     for (let ci = 0; ci < item.chars.length; ci++) {
                         const c = item.chars[ci];
+                        const cx = groupStartX + c.offsetX;
 
                         const textTop = y - fs * 0.88;
                         const boxHeight = fs * 1.0;
@@ -500,20 +464,17 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                         if (layerPass === 'B') {
                             const gStrokeB = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'strokeBefore', seamFadePx);
                             const gColorB  = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'colorBefore', seamFadePx);
-                            drawShadowStrokeText(tCtx, c.text, c.x, y, gStrokeB, sw);
-                            tCtx.fillStyle = gColorB; tCtx.fillText(c.text, c.x, y);
+                            drawShadowStrokeText(tCtx, c.text, cx, y, gStrokeB, sw);
+                            tCtx.fillStyle = gColorB; tCtx.fillText(c.text, cx, y);
                         } else {
-                            const timing = item.rubyChars?.length > 1 ? item.rubyChars : item.ruby2Chars;
-                            const percent = timing?.length > 1
-                                ? calcGroupedProgress(item.chars, timing, ci, time)
-                                : wipePercent(time, c.startTime, c.endTime);
+                            const percent = mainWipePercent(item, ci, time);
                             if (percent <= 0) continue;
                             const gStrokeA = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'strokeAfter', seamFadePx);
                             const gColorA  = buildRoleGradient(tCtx, textTop, textTop + boxHeight, rRoleColors, 'colorAfter', seamFadePx);
                             tCtx.save();
-                            clipWipe(tCtx, c.x, y, fs, percent, c.text, config.fontBold, sw);
-                            drawShadowStrokeText(tCtx, c.text, c.x, y, gStrokeA, sw, 0.5);
-                            tCtx.fillStyle = gColorA; tCtx.fillText(c.text, c.x, y);
+                            clipWipe(tCtx, cx, y, fs, percent, c.bounds);
+                            drawShadowStrokeText(tCtx, c.text, cx, y, gStrokeA, sw, 0.5);
+                            tCtx.fillStyle = gColorA; tCtx.fillText(c.text, cx, y);
                             tCtx.restore();
                         }
                     }
@@ -560,7 +521,8 @@ function drawLyricsOnCanvas(ctx, lyrics, time, config, entryBuf) {
                                 }
                             } else if (percent > 0) {
                                 tCtx.save();
-                                clipWipe(tCtx, r2xCursor, r2y, r2fs, percent, text, config.ruby2Bold, r2lw, r2ls);
+                                if (percent < 100) clipWipe(tCtx, r2xCursor, r2y, r2fs, percent,
+                                    measureWipeBounds(text, r2fs, ff, config.ruby2Bold, r2lw, r2ls));
                                 let cxStrokeA = r2xCursor;
                                 for (let i = 0; i < chars.length; i++) {
                                     drawShadowStrokeText(tCtx, chars[i], cxStrokeA, r2y, r2gStrokeA, r2lw, 0.5);
