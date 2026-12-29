@@ -130,10 +130,10 @@ function parseLyrics(lrcRaw, entryBuf, config) {
     lines.forEach((line, sourceIndex) => {
         try {
             if (/^@ruby/i.test(line)) return;
-            // 判断是否包含时间戳，否则直接跳过（非歌词行）
-            if (!/\[\d+:\d+(?:[:\.]\d+)?\]/.test(line)) return;
+            if (!line.includes('[') && !line.includes('【@')) return;
 
             const tokens = [];
+            let hasDualRuby = false;
             let curExplicit = false;
             let currentRole = inheritedRole; // 从上一行继承
             let currentTimeTag = null; // 当前上下文游标时间
@@ -183,7 +183,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
                     const gtIdx = rawKana.indexOf('>');
                     const rawKana1 = gtIdx >= 0 ? rawKana.slice(0, gtIdx) : rawKana;
                     const rawKana2 = gtIdx >= 0 ? rawKana.slice(gtIdx + 1) : '';
-                    if (gtIdx >= 0) window._hasDualRuby = true;
+                    if (gtIdx >= 0) hasDualRuby = true;
 
                     const ka1 = parseKanaTimeAxis(rawKana1, currentTimeTag || 0);
                     const ka2 = gtIdx >= 0 ? parseKanaTimeAxis(rawKana2, currentTimeTag || 0) : null;
@@ -241,13 +241,9 @@ function parseLyrics(lrcRaw, entryBuf, config) {
                 }
             }
             
-            // 更新 inheritedRole 供下一行使用
-            for (let i = tokens.length - 1; i >= 0; i--) {
-                if (tokens[i].type === 'char' && tokens[i].role !== null) {
-                    inheritedRole = tokens[i].role;
-                    break;
-                }
-            }
+            // 单独成行或写在句尾的角色标签也会切换下一句的角色。
+            inheritedRole = currentRole;
+            if (currentTimeTag === null) return;
 
             // ---- 提取连续时轴块（完美支持 [Tag][Tag] 空隙停顿） ----
             const segments = [];
@@ -297,6 +293,7 @@ function parseLyrics(lrcRaw, entryBuf, config) {
             });
 
             if (allChars.length > 0) {
+                if (hasDualRuby) window._hasDualRuby = true;
                 // ---- 后处理：挂载外置的全局 @Ruby 字典 ----
                 for (let ci = 0; ci < allChars.length; ci++) {
                     // 如果这个字已经被行内注音占据（无论注音1还是注音2），直接跳过！
